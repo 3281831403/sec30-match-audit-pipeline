@@ -4,54 +4,54 @@ Contract
 --------
 ``answer(index, cache, request, meter=None) -> {"rid": str, "total": int,
 "head": [str, ...]}``
-    One answer for one probe.
+    One answer for one canonical probe.
 ``answer_all(index, cache, requests, meter=None) -> [answer, ...]``
-    One answer per probe, in input order.
+    One answer per accepted probe, in input order.
+
+A canonical probe is served from the store when the entry is present, otherwise
+from the index counter; the store only ever holds copies of index counters, so
+both paths agree.  ``want`` is bounded by the counter's head size, so a probe
+can never ask for more than the counter keeps.
 
 Cost model
 ----------
-Every scanned record costs one ``query_ops`` unit.
+A store hit costs nothing.  A store miss costs one ``query_ops`` unit and one
+``index_reads`` unit, and fills the store.
 """
 
 from __future__ import annotations
 
-from .ingest import bump, ID_FIELD
-
-
-def _field_of(request):
-    field = request.get("facet")
-    return field if isinstance(field, str) else ""
-
-
-def _value_of(request):
-    return request.get("key")
+from .ingest import MAX_HEAD, bump
 
 
 def _want_of(request):
     want = request.get("want")
     if isinstance(want, bool) or not isinstance(want, int):
-        return 3
-    return min(max(want, 0), 8)
+        return 0
+    return min(max(want, 0), MAX_HEAD)
 
 
 def answer(index, cache, request, meter=None):
-    """Answer one probe by walking the kept records and refreshing the store."""
-    field = _field_of(request)
-    value = _value_of(request)
+    """Answer one canonical probe."""
+    kind = request["facet"]
+    value = request["key"]
+    rid = request["rid"]
     want = _want_of(request)
-    total = 0
-    heads = []
-    for record in getattr(index, "records", []):
+    stat = cache.lookup(kind, value, meter) if cache is not None else None
+    if stat is None:
+        if cache is not None:
+            bump(meter, "cache_misses")
         bump(meter, "query_ops")
-        if record.get(field) == value:
-            total += 1
-            heads.append(record[ID_FIELD])
-    heads.sort()
-    if cache is not None:
-        cache.store(field, value, {"n": total, "top": heads}, meter)
-    return {"rid": request.get("rid"), "total": total, "head": heads[:want]}
+        stat = index.examine(kind, value, meter)
+        if cache is not None:
+            cache.store(kind, value, stat, meter)
+    else:
+        bump(meter, "cache_hits")
+    total = int(stat["n"])
+    head = list(stat["top"])[:want]
+    return {"rid": rid, "total": total, "head": head}
 
 
 def answer_all(index, cache, requests, meter=None):
-    """Answer every probe in input order."""
+    """Answer every accepted probe in input order."""
     return [answer(index, cache, request, meter) for request in requests]

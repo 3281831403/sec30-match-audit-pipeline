@@ -229,9 +229,10 @@ def run(scale):
         print("  %-16s current %-8s ceil %-6s ok=%s (calls %d)"
               % (report_module.READS, reads, limits["reads"],
                  verdict(reads, limits["reads"]), calls["n"]))
-    print("  %-16s current %-8s ceil %-6s ok=%s"
-          % (report_module.BYTES, stored, limits.get("bytes"),
-             verdict(stored, limits.get("bytes"))))
+    if "bytes" in limits:
+        print("  %-16s current %-8s ceil %-6s ok=%s"
+              % (report_module.BYTES, stored, limits["bytes"],
+                 verdict(stored, limits["bytes"])))
     if "second_bytes" in limits:
         print("  %-16s current %-8s ceil %-6s ok=%s"
               % (report_module.BYTES + "#2", second_bytes, limits["second_bytes"],
